@@ -109,9 +109,7 @@ public class RecipeService(
         // Deep-clone before ApplyConfig so the snapshot is not mutated when ApplyConfig
         // modifies the live recipe objects in place (same references otherwise).
         _originalRecipes = hideoutTable.Production.Recipes?
-            .ToDictionary(
-                r => (string)r.Id,
-                r => jsonUtil.Deserialize<HideoutProduction>(jsonUtil.Serialize(r))!)
+            .ToDictionary(r => (string)r.Id, Snapshot)
             ?? [];
         ApplyConfig();
         questUnlockService.Sync();
@@ -245,6 +243,49 @@ public class RecipeService(
 
         questUnlockService.Sync();
         SaveConfig();
+    }
+
+    /// <summary>
+    /// Sets the craft time of many recipes at once, keeping every other saved change.
+    /// newTime gets the current time and the original SPT time (null for custom recipes)
+    /// and returns the new time, or null to leave that recipe alone. Saves once.
+    /// Returns how many recipes changed.
+    /// </summary>
+    public int SetProductionTimes(IEnumerable<string> recipeIds, Func<double, double?, double?> newTime)
+    {
+        var changed = 0;
+        foreach (var id in recipeIds)
+        {
+            var recipe = FindRecipe(id);
+            if (recipe is null) continue;
+            var original = _originalRecipes.TryGetValue(id, out var o) ? o.ProductionTime : null;
+            var target = newTime(recipe.ProductionTime ?? 0, original);
+            if (target is null) continue;
+            var time = ClampProductionTime(target.Value);
+            recipe.ProductionTime = time;
+
+            var addition = _config.Additions.FirstOrDefault(a => a.Id == id);
+            if (addition is not null)
+            {
+                addition.ProductionTime = time;
+            }
+            else
+            {
+                // Merge into the existing modification instead of replacing it,
+                // so other edited fields are kept.
+                var mod = _config.Modifications.FirstOrDefault(m => m.RecipeId == id);
+                if (mod is null)
+                {
+                    mod = new RecipeModification { RecipeId = id };
+                    _config.Modifications.Add(mod);
+                }
+                mod.ProductionTime = time;
+            }
+            changed++;
+        }
+
+        if (changed > 0) SaveConfig();
+        return changed;
     }
 
     /// <summary>
@@ -448,6 +489,55 @@ public class RecipeService(
     /// Applies saved config to SPT's in-memory recipe list on startup.
     /// Order matters: removals first, then modifications, then additions.
     /// </summary>
+    /// <summary>
+    /// Second pass for recipes that other mods add after HCM's Initialize ran (mods loading
+    /// later than PostLoad + 1). Without it their saved edits and removals were skipped on
+    /// every start, so the changes looked like they were never saved.
+    /// </summary>
+    public void ApplyLateRecipes()
+    {
+        var recipes = hideoutTable.Production.Recipes;
+        if (recipes is null) return;
+
+        var late = recipes
+            .Where(r => !_originalRecipes.ContainsKey((string)r.Id) && _config.Additions.All(a => a.Id != (string)r.Id))
+            .ToList();
+        if (late.Count == 0) return;
+
+        foreach (var recipe in late) _originalRecipes[(string)recipe.Id] = Snapshot(recipe);
+        var lateIds = late.Select(r => (string)r.Id).ToHashSet();
+
+        var removedCount = recipes.RemoveAll(r => lateIds.Contains((string)r.Id) && _config.Removals.Contains((string)r.Id));
+        var modifiedCount = 0;
+        foreach (var mod in _config.Modifications.Where(m => lateIds.Contains(m.RecipeId)))
+        {
+            var recipe = recipes.FirstOrDefault(r => (string)r.Id == mod.RecipeId);
+            if (recipe is null) continue;
+            ApplyModification(recipe, mod);
+            modifiedCount++;
+        }
+
+        if (removedCount + modifiedCount == 0) return;
+        questUnlockService.Sync();
+        logger.Success($"[HCM] Applied config to recipes added by other mods: {modifiedCount} modified, {removedCount} removed");
+    }
+
+    private HideoutProduction Snapshot(HideoutProduction recipe) =>
+        jsonUtil.Deserialize<HideoutProduction>(jsonUtil.Serialize(recipe))!;
+
+    private void ApplyModification(HideoutProduction recipe, RecipeModification mod)
+    {
+        if (mod.ProductionTime.HasValue) recipe.ProductionTime = mod.ProductionTime.Value;
+        if (mod.Count.HasValue) recipe.Count = mod.Count.Value;
+        if (mod.ProductionLimitCount.HasValue) recipe.ProductionLimitCount = mod.ProductionLimitCount.Value;
+        if (mod.Locked.HasValue) recipe.Locked = mod.Locked.Value;
+        if (mod.Continuous.HasValue) recipe.Continuous = mod.Continuous.Value;
+        if (mod.NeedFuelForAllProductionTime.HasValue) recipe.NeedFuelForAllProductionTime = mod.NeedFuelForAllProductionTime.Value;
+        if (mod.IsEncoded.HasValue) recipe.IsEncoded = mod.IsEncoded.Value;
+        if (mod.IsCodeProduction.HasValue) recipe.IsCodeProduction = mod.IsCodeProduction.Value;
+        if (mod.Requirements is not null) recipe.Requirements = mod.Requirements.Select(ToRequirement).ToList();
+    }
+
     private void ApplyConfig()
     {
         var recipes = hideoutTable.Production.Recipes;
@@ -500,18 +590,9 @@ public class RecipeService(
         foreach (var mod in _config.Modifications)
         {
             var recipe = recipes.FirstOrDefault(r => ((string)r.Id) == mod.RecipeId);
-            if (recipe is null) continue;
+            if (recipe is null) continue; // may be added by a mod that loads after HCM, see ApplyLateRecipes
 
-            if (mod.ProductionTime.HasValue) recipe.ProductionTime = mod.ProductionTime.Value;
-            if (mod.Count.HasValue) recipe.Count = mod.Count.Value;
-            if (mod.ProductionLimitCount.HasValue) recipe.ProductionLimitCount = mod.ProductionLimitCount.Value;
-            if (mod.Locked.HasValue) recipe.Locked = mod.Locked.Value;
-            if (mod.Continuous.HasValue) recipe.Continuous = mod.Continuous.Value;
-            if (mod.NeedFuelForAllProductionTime.HasValue) recipe.NeedFuelForAllProductionTime = mod.NeedFuelForAllProductionTime.Value;
-            if (mod.IsEncoded.HasValue) recipe.IsEncoded = mod.IsEncoded.Value;
-            if (mod.IsCodeProduction.HasValue) recipe.IsCodeProduction = mod.IsCodeProduction.Value;
-            if (mod.Requirements is not null) recipe.Requirements = mod.Requirements.Select(ToRequirement).ToList();
-
+            ApplyModification(recipe, mod);
             modifiedCount++;
         }
 

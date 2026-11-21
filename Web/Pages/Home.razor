@@ -187,7 +187,38 @@
                 <div style="flex-shrink:0;padding:10px 12px;border-top:1px solid rgba(255,255,255,0.1);display:flex;flex-direction:column;gap:8px;">
                     <div class="d-flex align-center justify-space-between">
                         <MudText Typo="Typo.body2" Style="font-weight:500;">@_checkedRecipeIds.Count selected</MudText>
-                        <MudButton Variant="Variant.Text" Color="Color.Default" Size="Size.Small" Class="hcm-cancel-btn" OnClick="ExitMultiSelectMode">Cancel</MudButton>
+                        <div class="d-flex gap-1">
+                            <MudButton Variant="Variant.Text" Color="Color.Info" Size="Size.Small" OnClick="SelectAllVisible">Select all</MudButton>
+                            <MudButton Variant="Variant.Text" Color="Color.Default" Size="Size.Small" Class="hcm-cancel-btn" OnClick="ExitMultiSelectMode">Cancel</MudButton>
+                        </div>
+                    </div>
+                    <div class="d-flex gap-2 align-center">
+                        <MudSelect T="string" @bind-Value="_bulkTimeMode"
+                                   Label="Craft time"
+                                   Variant="Variant.Outlined"
+                                   Margin="Margin.Dense"
+                                   Dense="true"
+                                   Style="flex:1;">
+                            <MudSelectItem Value="@("set")">Set to (s)</MudSelectItem>
+                            <MudSelectItem Value="@("multiply")">Multiply by</MudSelectItem>
+                            <MudSelectItem Value="@("default")">Reset to default</MudSelectItem>
+                        </MudSelect>
+                        @if (_bulkTimeMode != "default")
+                        {
+                            <MudNumericField T="double" @bind-Value="_bulkTimeValue"
+                                             Variant="Variant.Outlined"
+                                             Margin="Margin.Dense"
+                                             Min="0"
+                                             Style="width:90px;" />
+                        }
+                        <MudButton Variant="Variant.Filled"
+                                   Color="Color.Info"
+                                   Size="Size.Small"
+                                   StartIcon="@Icons.Material.Filled.Timer"
+                                   Disabled="@(_checkedRecipeIds.Count == 0 || (_bulkTimeMode != "default" && _bulkTimeValue <= 0))"
+                                   OnClick="ApplyBulkTime">
+                            Apply
+                        </MudButton>
                     </div>
                     <div class="d-flex gap-2 align-center">
                         <MudSelect T="string" @bind-Value="_cloneTargetArea"
@@ -820,6 +851,31 @@
         _multiSelectMode = !_multiSelectMode;
         if (!_multiSelectMode)
             _checkedRecipeIds.Clear();
+    }
+
+    private string _bulkTimeMode = "set";
+    private double _bulkTimeValue = RecipeService.MinProductionTime;
+
+    private void SelectAllVisible() => _checkedRecipeIds.UnionWith(FilteredRecipes.Select(r => r.Id));
+
+    private void ApplyBulkTime()
+    {
+        var value = _bulkTimeValue;
+        Func<double, double?, double?> newTime = _bulkTimeMode switch
+        {
+            "multiply" => (current, _) => current * value,
+            "default" => (_, original) => original, // custom recipes have no original: skipped
+            _ => (_, _) => value
+        };
+        var count = RecipeService.SetProductionTimes(_checkedRecipeIds, newTime);
+        var skipped = _checkedRecipeIds.Count - count;
+        if (_selectedRecipe is not null && _checkedRecipeIds.Contains(_selectedRecipe.Id))
+            _selectedRecipe = null; // its edit form would show the old time
+        ExitMultiSelectMode();
+        LoadRecipes();
+        var msg = $"Craft time updated for {count} recipe{(count == 1 ? "" : "s")}.";
+        if (skipped > 0) msg += $" {skipped} custom recipe{(skipped == 1 ? "" : "s")} skipped (no default).";
+        Snackbar.Add(msg, Severity.Success);
     }
 
     private void ExitMultiSelectMode()

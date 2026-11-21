@@ -39,3 +39,17 @@ public class HcmPlugin(ISptLogger<HcmPlugin> logger, RecipeService recipeService
         }
     }
 }
+
+/// <summary>
+/// Runs after every other mod's OnLoad so HCM's saved changes also reach recipes that
+/// mods loading later than PostLoad + 1 add (e.g. content/quest backport mods).
+/// </summary>
+[Injectable(TypePriority = int.MaxValue)]
+public class HcmLateLoad(RecipeService recipeService) : IOnLoad
+{
+    public Task OnLoadAsync(CancellationToken cancellationToken)
+    {
+        recipeService.ApplyLateRecipes();
+        return Task.CompletedTask;
+    }
+}
