@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [v1.10.0]
 
 ### Added
 - **Bulk craft time editing:** in multi-select mode, *Select all* checks every recipe in the current list (respecting station filter and search), and the *Craft time* action sets a time, multiplies the current time, or resets to the default time for all selected recipes at once. Other changes on those recipes are kept; custom recipes are skipped when resetting since they have no default
