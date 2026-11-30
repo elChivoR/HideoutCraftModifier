@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file.
 - **Bulk craft time editing:** in multi-select mode, *Select all* checks every recipe in the current list (respecting station filter and search), and the *Craft time* action sets a time, multiplies the current time, or resets to the default time for all selected recipes at once. Other changes on those recipes are kept; custom recipes are skipped when resetting since they have no default
 
 ### Fixed
-- **Edits to recipes added by other mods now survive a restart:** HCM applied its saved changes before mods that load later had added their recipes, so edits and removals of those recipes were skipped on every start. A second pass now runs after all mods have loaded
+- **Edits to recipes from other mods now survive a restart:** mods that load after HCM, or that replace recipes and quests outright (e.g. Quest Backport), could add or overwrite recipes after HCM applied its saved changes, so those edits and removals were lost on every start. Quest craft unlocks added by HCM could be lost the same way. A second pass now re-applies everything after all mods have loaded
 
 ## [v1.9.2]
 

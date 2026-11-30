@@ -48,6 +48,9 @@ public class RecipeService(
     // Snapshot of all original SPT recipes taken before ApplyConfig() removes/modifies any.
     // Used to restore deleted or modified recipes without a server restart.
     private Dictionary<string, HideoutProduction> _originalRecipes = [];
+    // The exact recipe objects present after Initialize. A mod loading later may add new
+    // recipes or replace existing ones with new objects (same ID), which drops HCM's edits.
+    private HashSet<HideoutProduction> _seenRecipes = new(ReferenceEqualityComparer.Instance);
 
     public static readonly List<string> AllStations =
         Enum.GetNames<HideoutAreas>()
@@ -112,6 +115,7 @@ public class RecipeService(
             .ToDictionary(r => (string)r.Id, Snapshot)
             ?? [];
         ApplyConfig();
+        _seenRecipes = new(hideoutTable.Production.Recipes ?? [], ReferenceEqualityComparer.Instance);
         questUnlockService.Sync();
 
         // First-run (or upgrade from a version without visibleStations): seed from
@@ -490,9 +494,10 @@ public class RecipeService(
     /// Order matters: removals first, then modifications, then additions.
     /// </summary>
     /// <summary>
-    /// Second pass for recipes that other mods add after HCM's Initialize ran (mods loading
-    /// later than PostLoad + 1). Without it their saved edits and removals were skipped on
-    /// every start, so the changes looked like they were never saved.
+    /// Second pass, run after every other mod has loaded. Mods that load after (or at the same
+    /// priority as) HCM can add recipes HCM never saw, or replace recipes and quests with new
+    /// objects (e.g. Quest Backport), which drops HCM's edits and injected quest unlocks.
+    /// Their recipes become the new "original" and saved edits/removals are applied again.
     /// </summary>
     public void ApplyLateRecipes()
     {
@@ -500,10 +505,10 @@ public class RecipeService(
         if (recipes is null) return;
 
         var late = recipes
-            .Where(r => !_originalRecipes.ContainsKey((string)r.Id) && _config.Additions.All(a => a.Id != (string)r.Id))
+            .Where(r => !_seenRecipes.Contains(r) && _config.Additions.All(a => a.Id != (string)r.Id))
             .ToList();
-        if (late.Count == 0) return;
-
+        // Quests may have been replaced too, losing the injected unlock rewards, so the
+        // quest sync below always runs even when no recipe changed.
         foreach (var recipe in late) _originalRecipes[(string)recipe.Id] = Snapshot(recipe);
         var lateIds = late.Select(r => (string)r.Id).ToHashSet();
 
@@ -517,9 +522,9 @@ public class RecipeService(
             modifiedCount++;
         }
 
-        if (removedCount + modifiedCount == 0) return;
         questUnlockService.Sync();
-        logger.Success($"[HCM] Applied config to recipes added by other mods: {modifiedCount} modified, {removedCount} removed");
+        if (removedCount + modifiedCount > 0)
+            logger.Success($"[HCM] Applied config to recipes added or replaced by other mods: {modifiedCount} modified, {removedCount} removed");
     }
 
     private HideoutProduction Snapshot(HideoutProduction recipe) =>
