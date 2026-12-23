@@ -52,3 +52,23 @@ public class QuestSearchResult
     public string Name { get; set; } = "";
     public override string ToString() => Name;
 }
+
+/// <summary>A profile the UI can pick, or the saved changes of one that no longer exists.</summary>
+public record ProfileOption(string Id, string Name, int? Level, bool Exists, int ChangeCount, string? CanUndo)
+{
+    public string Label => Id == Services.ConfigMigration.LegacyKey ? Name : !Exists ? $"{Name} (deleted profile)" : Level is null ? Name : $"{Name} (level {Level})";
+}
+
+/// <summary>What copying or migrating changes into a profile would do. Shown before confirming.</summary>
+public record TransferPreview
+{
+    /// <summary>Changes that will be written.</summary>
+    public List<string> Applied { get; init; } = [];
+    /// <summary>Changes of the target that will be lost.</summary>
+    public List<string> Replaced { get; init; } = [];
+    /// <summary>Source changes that can't work here, with the reason.</summary>
+    public List<string> Unusable { get; init; } = [];
+    /// <summary>Crafts in progress that will be lost.</summary>
+    public List<string> LostCrafts { get; init; } = [];
+    public bool TargetOnline { get; init; }
+}

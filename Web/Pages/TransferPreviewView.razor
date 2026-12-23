@@ -1,0 +1,27 @@
+@* What a copy or migration will do, shown before confirming it *@
+@if (Preview.Replaced.Count > 0)
+{
+    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">@ReplacedText (@Preview.Replaced.Count): @List(Preview.Replaced)</MudAlert>
+}
+@if (Preview.LostCrafts.Count > 0)
+{
+    <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2">Crafts in progress that will be lost, with their tools: @List(Preview.LostCrafts)</MudAlert>
+}
+@if (Preview.Unusable.Count > 0)
+{
+    <MudAlert Severity="Severity.Warning" Dense="true" Class="mt-2">Skipped, they can't work here (@Preview.Unusable.Count): @List(Preview.Unusable)</MudAlert>
+}
+@if (Preview.TargetOnline)
+{
+    <MudAlert Severity="Severity.Info" Dense="true" Class="mt-2">This player is online. They should restart the game to see the new recipes.</MudAlert>
+}
+
+@code {
+    [Parameter, EditorRequired] public TransferPreview Preview { get; set; } = null!;
+    [Parameter] public string ReplacedText { get; set; } = "Changes that will be replaced";
+
+    private const int Shown = 8;
+
+    private static string List(List<string> items) =>
+        string.Join(", ", items.Take(Shown)) + (items.Count > Shown ? $" and {items.Count - Shown} more" : "");
+}

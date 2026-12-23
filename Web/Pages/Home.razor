@@ -1,5 +1,7 @@
 @page "/hcm"
 @layout BaseMudBlazorLayout
+@* Edits every profile, so it needs the same rights as SPT's own profile page *@
+@attribute [Microsoft.AspNetCore.Authorization.Authorize(Policy = "Administrator")]
 @inject RecipeService RecipeService
 @inject QuestUnlockService QuestUnlockService
 @inject IDialogService DialogService
@@ -8,6 +10,86 @@
 <PageTitle>HCM - Hideout Craft Modifier</PageTitle>
 
 <HcmLayout>
+    @if (RecipeService.Problem is { } problem)
+    {
+        <MudAlert Severity="Severity.Error" Class="mb-4">@problem</MudAlert>
+    }
+
+    <!-- Profile bar: everything below shows and edits the picked profile only -->
+    <MudPaper Elevation="0" Class="spt-panel pa-3 mb-4">
+        <div class="d-flex align-center gap-3 flex-wrap">
+            <MudSelect T="string" @key="_profileSelectKey"
+                       Value="_profileId" ValueChanged="SwitchProfile"
+                       ToStringFunc="@(id => _profiles.FirstOrDefault(p => p.Id == id)?.Label ?? "")"
+                       Label="Profile"
+                       Variant="Variant.Outlined"
+                       Margin="Margin.Dense"
+                       Dense="true"
+                       Disabled="@(_profiles.Count == 0)"
+                       Style="min-width:280px;max-width:360px;">
+                @foreach (var p in _profiles)
+                {
+                    <MudSelectItem Value="@p.Id">@p.Label · @p.ChangeCount change@(p.ChangeCount == 1 ? "" : "s")</MudSelectItem>
+                }
+            </MudSelect>
+            @if (Profile is { } profile)
+            {
+                <MudText Typo="Typo.body2" Class="mud-text-secondary">@profile.ChangeCount recipe change@(profile.ChangeCount == 1 ? "" : "s")</MudText>
+                @if (RecipeService.IsOnline(profile.Id))
+                {
+                    <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Outlined">Playing now: restart the game to see changes</MudChip>
+                }
+                <MudSpacer />
+                @if (profile.CanUndo is not null)
+                {
+                    <MudTooltip Text="@($"Bring back the changes from before the last {profile.CanUndo}")" Arrow="true" Placement="Placement.Top">
+                        <MudButton Variant="Variant.Outlined" Color="Color.Default" Size="Size.Small"
+                                   StartIcon="@Icons.Material.Filled.Undo" OnClick="UndoTransfer">
+                            Undo
+                        </MudButton>
+                    </MudTooltip>
+                }
+                <MudButton Variant="Variant.Outlined" Color="Color.Info" Size="Size.Small"
+                           StartIcon="@Icons.Material.Filled.SwapHoriz"
+                           Disabled="@(_profiles.Count < 2)"
+                           OnClick="@(() => OpenMigrateDialog(false))">
+                    Migrate to another profile
+                </MudButton>
+            }
+        </div>
+        @if (_profileId == ConfigMigration.LegacyKey)
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mt-3">These are your changes from before HCM 2.0. The first profile to start the game gets them automatically.</MudAlert>
+        }
+        else if (Profile is { Exists: false })
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mt-3">
+                <div class="d-flex align-center gap-3">
+                    This profile no longer exists. Its saved changes do nothing in game, but you can copy or migrate them to another profile.
+                    <MudButton Variant="Variant.Outlined" Color="Color.Error" Size="Size.Small" Style="flex-shrink:0;"
+                               StartIcon="@Icons.Material.Filled.DeleteOutline" OnClick="DeleteSavedChanges">
+                        Delete saved changes
+                    </MudButton>
+                </div>
+            </MudAlert>
+        }
+        else if (Profile is { ChangeCount: 0 } && _profiles.Any(p => p.ChangeCount > 0))
+        {
+            <MudAlert Severity="Severity.Info" Dense="true" Class="mt-3">
+                <div class="d-flex align-center gap-3">
+                    This profile uses the original recipes.
+                    <MudButton Variant="Variant.Text" Color="Color.Info" Size="Size.Small" OnClick="@(() => OpenMigrateDialog(true))">Copy from another profile</MudButton>
+                </div>
+            </MudAlert>
+        }
+    </MudPaper>
+
+    @if (Profile is null)
+    {
+        <MudAlert Severity="Severity.Info">There are no profiles yet. Create one in the SPT launcher, then reload this page.</MudAlert>
+    }
+    else
+    {
     <!-- Full-width station filter bar -->
     <!-- position:relative + z-index:10 creates a stacking context above the sticky list panel -->
     <MudPaper Elevation="0" Class="spt-panel hcm-station-bar pa-3 mb-4">
@@ -242,6 +324,15 @@
                         </MudButton>
                     </div>
                     <MudButton Variant="Variant.Outlined"
+                               Color="Color.Info"
+                               Size="Size.Small"
+                               FullWidth="true"
+                               StartIcon="@Icons.Material.Filled.PeopleAlt"
+                               Disabled="@(_checkedRecipeIds.Count == 0 || _profiles.Count < 2)"
+                               OnClick="@(() => OpenCopyDialog(_checkedRecipeIds))">
+                        Copy to another profile (@_checkedRecipeIds.Count)
+                    </MudButton>
+                    <MudButton Variant="Variant.Outlined"
                                Color="Color.Error"
                                Size="Size.Small"
                                FullWidth="true"
@@ -267,6 +358,15 @@
                                Disabled="@(_checkedRemovedIds.Count == 0)"
                                OnClick="RestoreBatch">
                         Restore selected (@_checkedRemovedIds.Count)
+                    </MudButton>
+                    <MudButton Variant="Variant.Outlined"
+                               Color="Color.Info"
+                               Size="Size.Small"
+                               FullWidth="true"
+                               StartIcon="@Icons.Material.Filled.PeopleAlt"
+                               Disabled="@(_checkedRemovedIds.Count == 0 || _profiles.Count < 2)"
+                               OnClick="@(() => OpenCopyDialog(_checkedRemovedIds))">
+                        Copy to another profile (@_checkedRemovedIds.Count)
                     </MudButton>
                     <MudButton Variant="Variant.Outlined"
                                Color="Color.Info"
@@ -326,6 +426,17 @@
                             </div>
                         </div>
                         <div class="d-flex gap-2">
+                            @if (_selectedRecipe.IsCustom || _selectedRecipe.IsModified)
+                            {
+                                <MudButton Variant="Variant.Outlined"
+                                           Color="Color.Info"
+                                           Size="Size.Small"
+                                           StartIcon="@Icons.Material.Filled.PeopleAlt"
+                                           Disabled="@(_profiles.Count < 2)"
+                                           OnClick="@(() => OpenCopyDialog([_selectedRecipe.Id]))">
+                                    Copy to profile
+                                </MudButton>
+                            }
                             @if (!_selectedRecipe.IsCustom)
                             {
                                 <MudButton Variant="Variant.Outlined"
@@ -613,9 +724,15 @@
             }
         </div>
     </div>
+    }
 </HcmLayout>
 
 @code {
+    private List<ProfileOption> _profiles = [];
+    private string _profileId = "";
+    private int _profileSelectKey; // bumped to redraw the picker when a switch is cancelled
+    private ProfileOption? Profile => _profiles.FirstOrDefault(p => p.Id == _profileId);
+
     private List<RecipeViewModel> _recipes = [];
     private List<RecipeViewModel> _removedRecipes = [];
     private string _searchText = "";
@@ -708,9 +825,108 @@
 
     private void LoadRecipes()
     {
-        _recipes = RecipeService.GetAllRecipes();
-        _removedRecipes = RecipeService.GetRemovedRecipes();
+        _profiles = RecipeService.GetProfiles();
+        if (Profile is null)
+            _profileId = (_profiles.FirstOrDefault(p => p.Id == RecipeService.LastSelectedProfile)
+                          ?? _profiles.FirstOrDefault(p => p.ChangeCount > 0)
+                          ?? _profiles.FirstOrDefault())?.Id ?? "";
+        _recipes = RecipeService.GetAllRecipes(_profileId);
+        _removedRecipes = RecipeService.GetRemovedRecipes(_profileId);
         RefreshAvailableAreas();
+    }
+
+    private void ResetSelection()
+    {
+        _selectedRecipe = null;
+        _selectedIsRemoved = false;
+        ExitMultiSelectMode();
+        ExitRemovedMultiSelectMode();
+    }
+
+    private async Task SwitchProfile(string profileId)
+    {
+        if (profileId == _profileId) return;
+        if (!await ConfirmDiscardIfDirty())
+        {
+            _profileSelectKey++;
+            return;
+        }
+        ShowProfile(profileId);
+    }
+
+    private void ShowProfile(string profileId)
+    {
+        _profileId = profileId;
+        RecipeService.LastSelectedProfile = profileId;
+        ResetSelection();
+        LoadRecipes();
+    }
+
+    private async Task OpenCopyDialog(IEnumerable<string> recipeIds)
+    {
+        if (!await ConfirmDiscardIfDirty()) return;
+        var ids = recipeIds.ToList();
+        if (RecipeService.CountChanged(_profileId, ids) == 0)
+        {
+            Snackbar.Add("The selected recipes have no changes to copy: they already are the SPT originals.", Severity.Info);
+            return;
+        }
+        var parameters = new DialogParameters { { "SourceId", _profileId }, { "RecipeIds", ids } };
+        await RunTransferDialog<CopyToProfilesDialog>("Copy to another profile", parameters);
+    }
+
+    /// <summary>Migrates out of the current profile, or into it when it is the empty one.</summary>
+    private async Task OpenMigrateDialog(bool intoCurrent)
+    {
+        if (!await ConfirmDiscardIfDirty()) return;
+        var parameters = new DialogParameters { { intoCurrent ? "TargetId" : "SourceId", _profileId } };
+        await RunTransferDialog<MigrateProfileDialog>("Migrate all changes", parameters);
+    }
+
+    private async Task RunTransferDialog<TDialog>(string title, DialogParameters parameters) where TDialog : IComponent
+    {
+        var options = new DialogOptions { MaxWidth = MaxWidth.Small, FullWidth = true };
+        var dialog = await DialogService.ShowAsync<TDialog>(title, parameters, options);
+        var result = await dialog.Result;
+        if (result is { Canceled: false, Data: string message })
+        {
+            ResetSelection();
+            LoadRecipes();
+            Snackbar.Add(message, Severity.Success);
+        }
+    }
+
+    private async Task DeleteSavedChanges()
+    {
+        if (Profile is not { Exists: false } profile) return;
+        var parameters = new DialogParameters
+        {
+            { "ContentText", $"Delete the {profile.ChangeCount} saved recipe change{(profile.ChangeCount == 1 ? "" : "s")} of {profile.Name}? This cannot be undone. Other profiles keep theirs." },
+            { "ButtonText", "Delete" },
+            { "Color", Color.Error }
+        };
+        var dialog = await DialogService.ShowAsync<ConfirmDialog>("Delete saved changes", parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall });
+        if (await dialog.Result is not { Canceled: false }) return;
+        var deleted = RecipeService.DeleteSavedChanges(profile.Id);
+        ResetSelection();
+        LoadRecipes(); // falls back to an existing profile
+        if (deleted) Snackbar.Add($"Saved changes of {profile.Name} deleted.", Severity.Success);
+        else Snackbar.Add("Nothing was deleted: that profile exists again or its changes were already gone.", Severity.Info);
+    }
+
+    private async Task UndoTransfer()
+    {
+        if (Profile is not { CanUndo: { } reason } profile || !await ConfirmDiscardIfDirty()) return;
+        var text = $"Bring back the changes {profile.Name} had before the last {reason}? Anything edited since then is lost.";
+        var lost = RecipeService.PreviewUndo(profile.Id);
+        if (lost.Count > 0) text += $" Crafts in progress that will be lost: {string.Join(", ", lost)}.";
+        var parameters = new DialogParameters { { "ContentText", text }, { "ButtonText", "Undo" }, { "Color", Color.Warning } };
+        var dialog = await DialogService.ShowAsync<ConfirmDialog>("Undo", parameters, new DialogOptions { MaxWidth = MaxWidth.ExtraSmall });
+        if (await dialog.Result is not { Canceled: false }) return;
+        RecipeService.UndoTransfer(profile.Id);
+        ResetSelection();
+        LoadRecipes();
+        Snackbar.Add("Previous changes are back.", Severity.Success);
     }
 
     private void RefreshAvailableAreas()
@@ -867,7 +1083,7 @@
             "default" => (_, original) => original, // custom recipes have no original: skipped
             _ => (_, _) => value
         };
-        var count = RecipeService.SetProductionTimes(_checkedRecipeIds, newTime);
+        var count = RecipeService.SetProductionTimes(_profileId, _checkedRecipeIds, newTime);
         var skipped = _checkedRecipeIds.Count - count;
         if (_selectedRecipe is not null && _checkedRecipeIds.Contains(_selectedRecipe.Id))
             _selectedRecipe = null; // its edit form would show the old time
@@ -909,7 +1125,7 @@
 
         var ids = _checkedRecipeIds.ToList();
         var stationLabel = PrettyStation(_cloneTargetArea);
-        var count = RecipeService.CloneRecipes(_checkedRecipeIds, _cloneTargetArea);
+        var count = RecipeService.CloneRecipes(_profileId, _checkedRecipeIds, _cloneTargetArea);
         ExitMultiSelectMode();
         LoadRecipes();
         _recipeTab = "custom";
@@ -930,8 +1146,7 @@
         var result = await dialog.Result;
         if (result is { Canceled: false })
         {
-            foreach (var id in ids)
-                RecipeService.RemoveRecipe(id);
+            RecipeService.RemoveRecipes(_profileId, ids);
             LoadRecipes();
             Snackbar.Add($"{ids.Count} original{(ids.Count == 1 ? "" : "s")} deleted.", Severity.Info);
         }
@@ -956,8 +1171,7 @@
             var ids = _checkedRecipeIds.ToList();
             var hasOriginals = _recipes.Any(r => ids.Contains(r.Id) && !r.IsCustom);
             ExitMultiSelectMode();
-            foreach (var id in ids)
-                RecipeService.RemoveRecipe(id);
+            RecipeService.RemoveRecipes(_profileId, ids);
             _selectedRecipe = null;
             LoadRecipes();
             if (hasOriginals) _recipeTab = "removed";
@@ -982,8 +1196,7 @@
         {
             var ids = _checkedRemovedIds.ToList();
             ExitRemovedMultiSelectMode();
-            foreach (var id in ids)
-                RecipeService.RestoreRecipe(id);
+            RecipeService.RestoreRecipes(_profileId, ids);
             _selectedRecipe = null;
             LoadRecipes();
             _recipeTab = "default";
@@ -1008,8 +1221,7 @@
         {
             var ids = _removedRecipes.Select(r => r.Id).ToList();
             ExitRemovedMultiSelectMode();
-            foreach (var id in ids)
-                RecipeService.RestoreRecipe(id);
+            RecipeService.RestoreRecipes(_profileId, ids);
             _selectedRecipe = null;
             LoadRecipes();
             _recipeTab = "default";
@@ -1181,7 +1393,7 @@
             Requirements = requirements
         };
 
-        RecipeService.ModifyRecipe(_selectedRecipe.Id, mod);
+        RecipeService.ModifyRecipe(_profileId, _selectedRecipe.Id, mod);
 
         var selectedId = _selectedRecipe.Id;
         LoadRecipes();
@@ -1199,7 +1411,7 @@
         if (!await ConfirmDiscardIfDirty()) return;
 
         var options = new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true };
-        var dialog = await DialogService.ShowAsync<AddRecipeDialog>("New craft", options);
+        var dialog = await DialogService.ShowAsync<AddRecipeDialog>("New craft", new DialogParameters { { "ProfileId", _profileId } }, options);
         var result = await dialog.Result;
 
         if (result is { Canceled: false, Data: string recipeId })
@@ -1227,7 +1439,7 @@
 
         if (result is { Canceled: false })
         {
-            RecipeService.RemoveRecipe(recipe.Id);
+            RecipeService.RemoveRecipes(_profileId, [recipe.Id]);
             _selectedRecipe = null;
             LoadRecipes();
             Snackbar.Add("Recipe removed!", Severity.Error);
@@ -1249,7 +1461,7 @@
         if (result is { Canceled: false })
         {
             var restoredId = recipe.Id;
-            var didRestore = RecipeService.RestoreRecipe(restoredId);
+            var didRestore = RecipeService.RestoreRecipes(_profileId, [restoredId]) > 0;
             LoadRecipes();
 
             if (didRestore)

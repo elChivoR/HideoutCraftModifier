@@ -1,0 +1,92 @@
+@inject RecipeService RecipeService
+
+<MudDialog>
+    <DialogContent>
+        <MudText Typo="Typo.body2" Class="mb-3">
+            Replaces all recipe changes of one profile with those of another. Only HCM changes: inventory, level and quests are not touched.
+        </MudText>
+        <MudSelect T="string" Value="SourceId" ValueChanged="@(id => { SourceId = id; Refresh(); })"
+                   ToStringFunc="Label" Label="From" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true" Class="mb-3">
+            @foreach (var p in _profiles.Where(p => p.ChangeCount > 0 || p.Id == SourceId))
+            {
+                <MudSelectItem Value="@p.Id">@p.Label · @p.ChangeCount change@(p.ChangeCount == 1 ? "" : "s")</MudSelectItem>
+            }
+        </MudSelect>
+        <MudSelect T="string" Value="TargetId" ValueChanged="@(id => { TargetId = id; Refresh(); })"
+                   ToStringFunc="Label" Label="To" Variant="Variant.Outlined" Margin="Margin.Dense" Dense="true">
+            @foreach (var p in _profiles.Where(p => p.Exists))
+            {
+                <MudSelectItem Value="@p.Id">@p.Label · @p.ChangeCount change@(p.ChangeCount == 1 ? "" : "s")</MudSelectItem>
+            }
+        </MudSelect>
+
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mt-3">@_error</MudAlert>
+        }
+        else if (_preview is not null)
+        {
+            <MudText Typo="Typo.body2" Class="mt-3">@Label(TargetId) will end up with @_preview.Applied.Count change@(_preview.Applied.Count == 1 ? "" : "s").</MudText>
+            <TransferPreviewView Preview="_preview" ReplacedText="Changes that will be deleted" />
+            @if (NeedsConfirmation)
+            {
+                <MudCheckBox T="bool" @bind-Value="_confirmed" Color="Color.Error" Class="mt-2"
+                             Label="@($"Yes, delete what {Label(TargetId)} had before")" />
+                <MudText Typo="Typo.caption" Class="mud-text-secondary">You can bring its previous changes back with Undo, but not lost crafts.</MudText>
+            }
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => MudDialog.Cancel())">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="@(NeedsConfirmation ? Color.Error : Color.Info)" OnClick="Submit"
+                   Disabled="@(_preview is null || (NeedsConfirmation && !_confirmed))">
+            Migrate
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+    [Parameter] public string SourceId { get; set; } = "";
+    [Parameter] public string TargetId { get; set; } = "";
+
+    private List<ProfileOption> _profiles = [];
+    private TransferPreview? _preview;
+    private bool _confirmed;
+    private string? _error;
+
+    private bool NeedsConfirmation => _preview is { } p && p.Replaced.Count + p.LostCrafts.Count > 0;
+
+    protected override void OnInitialized()
+    {
+        _profiles = RecipeService.GetProfiles();
+        Refresh();
+    }
+
+    private string Label(string? id) => _profiles.FirstOrDefault(p => p.Id == id)?.Label ?? "";
+
+    private void Refresh()
+    {
+        _preview = null;
+        _confirmed = false;
+        _error = null;
+        if (string.IsNullOrEmpty(SourceId) || string.IsNullOrEmpty(TargetId)) return;
+        try
+        {
+            var preview = RecipeService.PreviewMigration(SourceId, TargetId);
+            if (preview.Applied.Count == 0) _error = "There is nothing to migrate from that profile.";
+            else _preview = preview;
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private void Submit()
+    {
+        try
+        {
+            var done = RecipeService.MigrateChanges(SourceId, TargetId);
+            MudDialog.Close(DialogResult.Ok($"{done.Applied.Count} change{(done.Applied.Count == 1 ? "" : "s")} migrated to {Label(TargetId)}."));
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+}

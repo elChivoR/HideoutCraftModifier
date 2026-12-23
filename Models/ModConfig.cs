@@ -3,11 +3,46 @@ using System.Text.Json.Serialization;
 namespace HideoutCraftModifier.Models;
 
 /// <summary>
-/// Root config persisted to config.json. Tracks three types of user changes:
-/// modifications (edits to existing recipes), additions (new recipes),
-/// and removals (IDs of deleted original recipes).
+/// Root config persisted to config.json. Every SPT profile has its own recipe changes.
 /// </summary>
 public record ModConfig
+{
+    /// <summary>
+    /// Last config migration applied (see ConfigMigration). 0 = written before SPT 5.0.
+    /// </summary>
+    [JsonPropertyName("configVersion")]
+    public int ConfigVersion { get; set; }
+
+    /// <summary>
+    /// Recipe changes by profile ID. Entries of deleted profiles are kept so their changes can
+    /// still be copied. <see cref="ConfigMigration.LegacyKey"/> holds changes from before HCM 2.0
+    /// while there is no profile to give them to.
+    /// </summary>
+    [JsonPropertyName("profiles")]
+    public Dictionary<string, ProfileChanges> Profiles { get; set; } = [];
+
+    /// <summary>
+    /// Stations that appear in the "Add craft" station picker. Empty = show all.
+    /// </summary>
+    [JsonPropertyName("visibleStations")]
+    public List<string> VisibleStations { get; set; } = [];
+
+    // Before version 2 the changes were stored here, shared by every profile. Read only to migrate.
+    [JsonPropertyName("modifications"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<RecipeModification>? LegacyModifications { get; set; }
+
+    [JsonPropertyName("additions"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<RecipeAddition>? LegacyAdditions { get; set; }
+
+    [JsonPropertyName("removals"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? LegacyRemovals { get; set; }
+}
+
+/// <summary>
+/// A set of user changes: modifications (edits to existing recipes), additions (new recipes),
+/// and removals (IDs of deleted original recipes).
+/// </summary>
+public record RecipeChanges
 {
     [JsonPropertyName("modifications")]
     public List<RecipeModification> Modifications { get; set; } = [];
@@ -18,11 +53,24 @@ public record ModConfig
     [JsonPropertyName("removals")]
     public List<string> Removals { get; set; } = [];
 
-    /// <summary>
-    /// Stations that appear in the "Add craft" station picker. Empty = show all.
-    /// </summary>
-    [JsonPropertyName("visibleStations")]
-    public List<string> VisibleStations { get; set; } = [];
+    [JsonIgnore]
+    public int Count => Modifications.Count + Additions.Count + Removals.Count;
+}
+
+/// <summary>The changes of one profile.</summary>
+public record ProfileChanges : RecipeChanges
+{
+    /// <summary>Last known profile name, shown once the profile itself is gone.</summary>
+    [JsonPropertyName("name")]
+    public string? Name { get; set; }
+
+    /// <summary>The changes this profile had before the last copy or migration into it (undo).</summary>
+    [JsonPropertyName("previous"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RecipeChanges? Previous { get; set; }
+
+    /// <summary>Where that last copy or migration came from.</summary>
+    [JsonPropertyName("previousReplacedBy"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PreviousReplacedBy { get; set; }
 }
 
 /// <summary>

@@ -18,23 +18,18 @@ namespace HideoutCraftModifier.Services;
 /// to it (on quest completion, and retroactively for finished quests on game start via
 /// ProfileFixerService), so a requirement alone never unlocks anything. The same reward is
 /// what the client renders as the "unlocks craft" icon in the quest's reward list.
-/// Rewards are injected in memory only and rebuilt from scratch on every sync.
+/// The rewards go into the profile's view only: SPT's quests are never changed.
 /// </summary>
 [Injectable(InjectionType.Singleton)]
 public class QuestUnlockService(
     ISptLogger<QuestUnlockService> logger,
     TemplateTable templateTable,
-    HideoutTable hideoutTable,
     RewardHelper rewardHelper,
     LocaleService localeService)
 {
-    // Rewards this mod added, so they can be taken out again before each resync.
-    private readonly List<(List<Reward> List, Reward Reward)> _injected = [];
-    // recipeId -> reason its quest unlock can't work. Surfaced in the UI.
-    private Dictionary<string, string> _problems = [];
+    // Problems already logged, so rebuilding a view doesn't repeat them.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _reported = new();
     private Dictionary<string, string>? _localeCache;
-
-    public string? GetProblem(string recipeId) => _problems.GetValueOrDefault(recipeId);
 
     public bool QuestExists(string? questId) =>
         questId is { Length: 24 } && templateTable.Quests.ContainsKey(new MongoId(questId));
@@ -45,7 +40,7 @@ public class QuestUnlockService(
         _localeCache ??= localeService.GetLocaleDb("en");
         return _localeCache.TryGetValue($"{questId} name", out var name)
             ? name
-            : templateTable.Quests[new MongoId(questId!)].QuestName ?? questId;
+            : questId;
     }
 
     public List<QuestSearchResult> SearchQuests(string query, int maxResults = 15)
@@ -63,17 +58,24 @@ public class QuestUnlockService(
     }
 
     /// <summary>
-    /// Removes previously injected rewards, then adds one ProductionScheme reward for every
+    /// Builds a profile's view: its recipes, plus one ProductionScheme reward for every
     /// quest-locked recipe that no existing reward of its quest already unlocks.
     /// </summary>
-    public void Sync()
+    public ProfileView BuildView(List<HideoutProduction> recipes)
     {
-        foreach (var (list, reward) in _injected)
-            list.Remove(reward);
-        _injected.Clear();
+        // Rewards are matched against this profile's recipes, but start from SPT's own rewards
+        var recipesOnly = new ProfileView(recipes, new Dictionary<MongoId, Dictionary<string, List<Reward>>>(), new Dictionary<string, string>());
+        return ProfileScope.With(recipesOnly, () =>
+        {
+            var (rewards, problems) = BuildRewards(recipes);
+            return new ProfileView(recipes, rewards, problems);
+        });
+    }
 
+    private (Dictionary<MongoId, Dictionary<string, List<Reward>>>, Dictionary<string, string>) BuildRewards(List<HideoutProduction> recipes)
+    {
+        var result = new Dictionary<MongoId, Dictionary<string, List<Reward>>>();
         var problems = new Dictionary<string, string>();
-        var recipes = hideoutTable.Production.Recipes ?? [];
 
         var byQuest = recipes
             .SelectMany(r => (r.Requirements ?? [])
@@ -81,7 +83,6 @@ public class QuestUnlockService(
                 .Select(req => (QuestId: req.QuestId!.Value, Recipe: r)))
             .GroupBy(x => x.QuestId, x => x.Recipe);
 
-        var injectedCount = 0;
         foreach (var group in byQuest)
         {
             var questId = group.Key;
@@ -92,9 +93,7 @@ public class QuestUnlockService(
                 continue;
             }
 
-            var rewards = quest.Rewards ??= new Dictionary<string, List<Reward>>();
-            if (!rewards.TryGetValue("Success", out var successRewards) || successRewards is null)
-                rewards["Success"] = successRewards = [];
+            var rewards = quest.Rewards ?? [];
 
             // A recipe is already covered when one of the quest's own rewards resolves to it
             // and shows its end product (otherwise the quest reward icon would be misleading).
@@ -111,31 +110,29 @@ public class QuestUnlockService(
                                               "Use a different end product, station or station level than the other recipes unlocked by this quest.";
             }
 
-            foreach (var recipe in group.Where(r => !covered.Contains(r.Id) && r.AreaType.HasValue))
+            var added = new List<Reward>();
+            foreach (var recipe in group.Where(r => !covered.Contains(r.Id)))
             {
                 var reward = BuildReward(recipe);
-                successRewards.Add(reward);
-
                 var match = Match(reward, questId);
                 if (match.Count == 1 && match[0].Id == recipe.Id)
-                {
-                    _injected.Add((successRewards, reward));
-                    injectedCount++;
-                }
+                    added.Add(reward);
                 else
-                {
-                    successRewards.Remove(reward);
                     problems[recipe.Id] = $"SPT can't tell this recipe apart from the other recipes unlocked by \"{ResolveQuestName(questId)}\". " +
                                           "Make sure it is Locked and differs in end product, station or station level.";
-                }
             }
+
+            if (added.Count > 0)
+                result[questId] = new Dictionary<string, List<Reward>>(rewards)
+                {
+                    ["Success"] = [.. rewards.GetValueOrDefault("Success") ?? [], .. added]
+                };
         }
 
-        foreach (var (recipeId, message) in problems.Where(p => !_problems.ContainsKey(p.Key)))
+        foreach (var (recipeId, message) in problems.Where(p => _reported.TryAdd(p.Key + p.Value, 0)))
             logger.Warning($"[HCM] Quest unlock for recipe {recipeId} won't work: {message}");
-        _problems = problems;
 
-        logger.Debug($"[HCM] Quest unlock sync: {injectedCount} reward(s) injected, {problems.Count} problem(s)");
+        return (result, problems);
     }
 
     private List<HideoutProduction> Match(Reward reward, MongoId questId)
@@ -167,7 +164,7 @@ public class QuestUnlockService(
         {
             Id = new MongoId(),
             Type = RewardType.ProductionScheme,
-            TraderId = new StringOrInt(null, (int)recipe.AreaType!.Value),
+            TraderId = new StringOrInt((int)recipe.AreaType),
             LoyaltyLevel = areaLevel,
             Target = itemId.ToString(),
             Items =
@@ -176,7 +173,7 @@ public class QuestUnlockService(
                 {
                     Id = itemId,
                     Template = recipe.EndProduct,
-                    Upd = new Upd { StackObjectsCount = recipe.Count ?? 1 }
+                    Upd = new Upd { StackObjectsCount = recipe.Count }
                 }
             ],
             GameMode = ["regular", "pve"],

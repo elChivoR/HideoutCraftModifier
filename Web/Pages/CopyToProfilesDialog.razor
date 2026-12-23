@@ -1,0 +1,94 @@
+@inject RecipeService RecipeService
+
+<MudDialog>
+    <DialogContent>
+        <MudText Typo="Typo.body2" Class="mb-2">
+            Copy @_changed recipe change@(_changed == 1 ? "" : "s") to:
+        </MudText>
+        @if (_changed < RecipeIds.Count)
+        {
+            <MudText Typo="Typo.caption" Class="mud-text-secondary mb-2" Style="display:block;">
+                The other @(RecipeIds.Count - _changed) selected are SPT originals, so there is nothing to copy.
+            </MudText>
+        }
+        @foreach (var profile in _targets)
+        {
+            var id = profile.Id;
+            <div>
+                <MudCheckBox T="bool" Value="@_previews.ContainsKey(id)" ValueChanged="@(on => Toggle(id, on))"
+                             Label="@profile.Label" Color="Color.Info" Dense="true" />
+                @if (_previews.TryGetValue(id, out var preview))
+                {
+                    <div class="ml-8 mb-2">
+                        <MudText Typo="Typo.caption" Class="mud-text-secondary">
+                            @(preview.Applied.Count == 0 ? "Nothing to copy: already there or skipped." : $"{preview.Applied.Count} to copy.")
+                        </MudText>
+                        <TransferPreviewView Preview="preview"
+                                             ReplacedText="@(_overwrite ? "Already changed there, will be replaced" : "Already changed there, will be kept as they are")" />
+                    </div>
+                }
+            </div>
+        }
+        <MudDivider Class="my-3" />
+        <MudSwitch T="bool" Value="_overwrite" ValueChanged="SetOverwrite" Color="Color.Warning"
+                   Label="Replace recipes already changed there" />
+        <MudSwitch T="bool" @bind-Value="_move" Color="Color.Warning"
+                   Label="Move: also remove these changes from this profile" />
+        @if (_error is not null)
+        {
+            <MudAlert Severity="Severity.Error" Dense="true" Class="mt-2">@_error</MudAlert>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => MudDialog.Cancel())">Cancel</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Info" OnClick="Submit"
+                   Disabled="@(_previews.Count == 0 || (!_move && _previews.Values.All(p => p.Applied.Count == 0)))">
+            @(_move ? "Move" : "Copy")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [CascadingParameter] private IMudDialogInstance MudDialog { get; set; } = null!;
+    [Parameter, EditorRequired] public string SourceId { get; set; } = "";
+    [Parameter, EditorRequired] public List<string> RecipeIds { get; set; } = [];
+
+    private List<ProfileOption> _targets = [];
+    private readonly Dictionary<string, TransferPreview> _previews = []; // by picked profile
+    private int _changed;
+    private bool _overwrite;
+    private bool _move;
+    private string? _error;
+
+    protected override void OnInitialized()
+    {
+        _targets = RecipeService.GetProfiles().Where(p => p.Exists && p.Id != SourceId).ToList();
+        _changed = RecipeService.CountChanged(SourceId, RecipeIds);
+        if (_targets.Count == 1) Toggle(_targets[0].Id, true);
+    }
+
+    private void Toggle(string id, bool on)
+    {
+        _error = null;
+        _previews.Remove(id);
+        if (!on) return;
+        try { _previews[id] = RecipeService.PreviewCopy(SourceId, RecipeIds, id, _overwrite); }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+
+    private void SetOverwrite(bool on)
+    {
+        _overwrite = on;
+        foreach (var id in _previews.Keys.ToList()) Toggle(id, true);
+    }
+
+    private void Submit()
+    {
+        try
+        {
+            var count = RecipeService.CopyChanges(SourceId, RecipeIds, _previews.Keys.ToList(), _overwrite, _move);
+            MudDialog.Close(DialogResult.Ok($"{count} change{(count == 1 ? "" : "s")} {(_move ? "moved" : "copied")}."));
+        }
+        catch (InvalidOperationException ex) { _error = ex.Message; }
+    }
+}

@@ -66,6 +66,9 @@
     [CascadingParameter]
     private IMudDialogInstance MudDialog { get; set; } = null!;
 
+    [Parameter, EditorRequired]
+    public string ProfileId { get; set; } = "";
+
     private string _areaType = "";
     private string _endProduct = "";
     private int _count = 1;
@@ -123,7 +126,7 @@
             ]
         };
 
-        var recipeId = RecipeService.AddRecipe(addition);
+        var recipeId = RecipeService.AddRecipe(ProfileId, addition);
         MudDialog.Close(DialogResult.Ok(recipeId));
     }
 }

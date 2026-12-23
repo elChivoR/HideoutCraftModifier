@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2.0.0]
+
+### Added
+- **Recipes per profile:** each profile now has its own recipe changes. Pick the profile at the top of the page; what you edit no longer affects the others. Quest craft unlocks are per profile too
+- **Copy or move to other profiles:** from a recipe or a multi-selection. You choose whether recipes already changed there are replaced or kept
+- **Migrate to another profile:** replaces all of a profile's recipe changes with those of another. It first lists what will be deleted and asks you to confirm. Game progress (inventory, level, quests) is not touched
+- **Undo** brings back the changes a profile had before its last copy, move or migration
+- Warnings before a transfer loses a craft in progress, or when the player is online. Recipes that use items or quests that no longer exist are skipped and listed
+- Changes of deleted profiles are kept and can still be copied to another profile, or deleted for good with *Delete saved changes*
+
+### Changed
+- **Existing profiles keep their recipes:** on the first start each one gets its own copy of your current changes. If there are no profiles yet, the changes wait for the first one that starts the game. Profiles created later are added to the config when they first start the game, with the original recipes
+- A damaged `config.json` still stops the server, which protects crafts in progress, but the log now says which file to fix
+- **The page is now for administrators only**, like SPT's own profile page
+- **Requires SPT 5.0.0:** this version does not work on SPT 4.1. If you are still on 4.1, stay on v1.10.0 and ignore its update notice, which will also show 2.0.0
+- **No config reset needed:** copy your `config.json` from the 4.1 install to the 5.0 one **before** the first start with your old profile, so any custom recipe that is mid-craft can still be found
+- Edits to all other recipes keep their 4.1 values, even where SPT 5.0 rebalanced the recipe. *Restore original* loads the 5.0 values
+
+### Removed
+- **Saved changes on 11 recipes that now craft a different product:** SPT 5.0 reused their IDs (e.g. the UZI PRO recipe now crafts an AK-308), so old edits and removals would hit the wrong item. They are dropped once, on the first start, after copying your config to `config.pre-5.0.json`
+
 ## [v1.10.0]
 
 ### Added
